@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocuMind · Recherche locale</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#192338;font:16px/1.55 system-ui}main,nav{max-width:880px;margin:auto;padding:0 24px}header{background:white;border-bottom:1px solid #dfe4ec}nav,.row,form{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}nav{height:74px}strong{font-size:21px;letter-spacing:-.7px}small,.hint{color:#5d687f;font-size:14px}small:before{content:'●';color:#17826d;margin-right:8px}main{padding-top:48px}h1{font-size:clamp(28px,5vw,40px);letter-spacing:-1.6px;line-height:1.15;margin:8px 0 24px}b,a{color:#424bc2}b{font-size:12px;letter-spacing:1.3px}section,article{border:1px solid #dfe4ec;border-radius:16px;background:white;padding:24px;margin:16px 0}input,button{font:inherit;border:1px solid #cdd4df;border-radius:9px;padding:12px;background:white;color:inherit}input{flex:1;min-width:0}button,label{cursor:pointer}form{margin-top:22px}form button{background:#414bc6;color:white;font-weight:600;padding:12px 19px;border-color:#414bc6}label,button.link{color:#414bc6;font-size:14px;font-weight:550}button.link{padding:0;border:none;text-align:left;background:none}button:hover,label:hover{ text-decoration:underline}article p{margin-bottom:0;white-space:pre-wrap;overflow-wrap:anywhere}#examples{display:grid;gap:8px}#name{overflow-wrap:anywhere}#status{margin-top:24px}footer{margin:28px 0 56px} @media(max-width:540px){form>*{flex-basis:100%}section,article{padding:16px}main{padding-top:30px}}
+select {background:#f4f6fd;border:1px solid #d5daf5;padding:9px;color:#293760;font:inherit;border-radius:8px;max-width:100%}
+.mode{margin-top:22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+blockquote{border-left:3px solid #464bc2;margin:16px 0;padding:10px 18px;background:#eff1fc}
+h2{font-size:21px;overflow-wrap:anywhere} form{margin-top:14px} 
+</style>
+<header><nav><strong>DocuMind</strong><small>Traitement local</small></nav></header>
+<main><b>ASSISTANT DOCUMENTAIRE</b>
+<h1>Interroger un PDF</h1>
+<section><div class="row"><a href="/guide.pdf" target="_blank" id="name">Guide informatique fictif · 4 pages ↗</a>
+<div><label tabindex="0" for="file">Choisir un PDF</label><input id="file" type="file" accept=".pdf" hidden> <button class="link" id="reset" hidden>· Revenir au guide</button></div></div>
+<div class="mode"><label for="mode">Mode</label><select id="mode">
+<option value="ia">Réponse avec source · IA locale</option>
+<option value="hybride">Recherche hybride · mots et sens</option>
+<option value="vecteurs">Recherche par le sens · FAISS</option>
+<option value="mots">Recherche par mots · TF-IDF et règles</option></select></div>
+<form><input aria-label="Question" required maxlength="500" id="q" placeholder="Question ou mots-clés du PDF"><button>Chercher</button></form>
+<p class="hint">PDF texte de confiance uniquement · 5 Mo et 80 pages maximum</p>
+<div id="examples"><button class="link">Combien de temps les sauvegardes sont-elles conservées ?</button><button class="link">Quel est le délai de rétention des archives ?</button></div></section>
+<div aria-live="polite"><div id="status"></div><div id="results"></div></div>
+<footer class="hint">Les scores servent à classer les passages dans chaque mode. Ils ne représentent pas des probabilités. Vérifie la réponse dans le passage cité, car le modèle peut mal interpréter un extrait. Les PDF sont traités localement.</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), file=el('file'), form=document.querySelector('form'), nameLink=el('name');
+let pdf='/guide.pdf',run=0;
+function choose(){
+ run++; if(pdf.startsWith('blob:')) URL.revokeObjectURL(pdf);
+ const f=file.files[0];pdf=f?URL.createObjectURL(f):'/guide.pdf';
+ nameLink.href=pdf;nameLink.textContent=f?f.name+' ↗':'Guide informatique fictif · 4 pages ↗';
+ el('examples').style.display=f?'none':'grid';el('reset').hidden=!f;
+ el('results').replaceChildren();el('status').textContent='';el('q').value='';
+}
+el('mode').onchange=()=>{run++;el('results').replaceChildren();el('status').textContent=''};
+file.onchange=choose;el('reset').onclick=()=>{file.value='';choose()};
+document.querySelector('label').onkeydown=e=>{if(e.key==='Enter')file.click()};
+for(const ex of el('examples').children) ex.onclick=()=>{el('q').value=ex.textContent;form.requestSubmit()};
+form.onsubmit=async e=>{
+ e.preventDefault();const id=++run, status=el('status'), results=el('results');
+ results.replaceChildren();status.textContent='Recherche en cours… Le premier chargement des modèles peut prendre un moment.';
+ try{
+ const res=await fetch('/recherche?mode='+el('mode').value+'&question='+encodeURIComponent(el('q').value),{method:'POST',body:file.files[0]||null});
+ const data=await res.json(); if(id!==run)return;
+ if(!res.ok) throw Error(data.detail);
+ status.textContent=data.passages+' passages analysés · '+(data.note||'Résultats');
+ if(data.reponse){
+ const title=document.createElement('h2');title.textContent=data.reponse;results.append(title);
+ if(data.citation){
+ const b=document.createElement('blockquote'),link=document.createElement('a');
+ link.href=pdf+'#page='+data.page;link.target='_blank';link.textContent='Page '+data.page+' ↗';
+ b.append('« '+data.citation+' »  ',link);results.append(b);
+ }
+ }
+ for(const mot of data.suggestions||[]){
+ const chip=document.createElement('button');chip.textContent=mot;chip.style.margin='10px 6px 0 0';
+ chip.onclick=()=>{el('q').value=mot;form.requestSubmit()};results.append(chip)
+ }
+ for(const r of data.resultats){
+ const card=document.createElement('article'),a=document.createElement('a'),p=document.createElement('p');
+ a.href=pdf+'#page='+r.page;a.target='_blank';a.textContent='Page '+r.page+' ↗';
+ p.textContent=r.texte;card.append(a,r.score==null?'':'   ·   Score '+r.score.toFixed(3),p);results.append(card);
+ }
+ }catch(err){if(id===run)status.textContent=err instanceof TypeError?'Serveur indisponible. Relance Lancer.command dans le dossier DocuMind.':err.message}
+};
+</script></html>

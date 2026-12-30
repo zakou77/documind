@@ -29,7 +29,13 @@ jobs:
           docker build -t documind:latest .
           docker run -d --name demo --read-only --tmpfs /tmp -p 127.0.0.1:8765:8765 documind:latest
           trap 'docker logs demo; docker rm -f demo' EXIT
-          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/health
+          for attempt in {1..30}; do
+            test "$(docker inspect -f '{{.State.Running}}' demo)" = true
+            if curl -fs --max-time 2 http://127.0.0.1:8765/health; then break; fi
+            sleep 1
+          done
+          curl -fsS --max-time 5 http://127.0.0.1:8765/health |
+            python -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"'
           curl -fsS -X POST 'http://127.0.0.1:8765/recherche?mode=mots&question=sauvegardes' |
             python -c 'import json,sys; assert json.load(sys.stdin)["resultats"][0]["page"] == 2'
       - name: Archiver le conteneur testé
